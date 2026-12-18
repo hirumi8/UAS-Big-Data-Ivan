@@ -25,7 +25,12 @@ module.exports = async (req, res) => {
   }
 
   const apiKey = process.env.OPENROUTER_API_KEY;
-  const model = process.env.OPENROUTER_MODEL;
+  // OPENROUTER_MODEL boleh berisi satu ID model atau beberapa dipisah koma.
+  // Model pertama dipakai lebih dulu. Bila sibuk, OpenRouter mencoba model berikutnya,
+  // lalu "openrouter/free" (router yang memilih model gratis lain yang sedang tersedia).
+  const pilihan = (process.env.OPENROUTER_MODEL || "").split(",").map(m => m.trim()).filter(Boolean);
+  const model = pilihan[0];
+  const daftarModel = [...new Set([...pilihan.slice(0, 2), "openrouter/free"])];
   if (!apiKey || !model) {
     return res.status(500).json({ error: "OPENROUTER_API_KEY atau OPENROUTER_MODEL belum diisi di Vercel." });
   }
@@ -56,6 +61,7 @@ module.exports = async (req, res) => {
       },
       body: JSON.stringify({
         model,
+        models: daftarModel,
         messages: [{ role: "system", content: PROMPT_SISTEM }, ...riwayat],
         temperature: 0.7,
         max_tokens: 600
@@ -65,10 +71,20 @@ module.exports = async (req, res) => {
     const data = await respons.json().catch(() => ({}));
     if (!respons.ok) {
       console.error("OpenRouter error", respons.status, JSON.stringify(data));
-      const pesan = respons.status === 429
-        ? "Model sedang sibuk atau batas permintaan gratis tercapai. Coba lagi sebentar lagi."
-        : "Model AI sedang tidak bisa dihubungi. Coba lagi sebentar lagi.";
-      return res.status(502).json({ error: pesan });
+      const detail = String(data?.error?.metadata?.raw || data?.error?.message || "").slice(0, 200);
+      let pesan;
+      if (respons.status === 429 && /per-day|per day|daily/i.test(detail)) {
+        pesan = "Kuota harian model gratis di akun OpenRouter sudah habis. Kuota pulih setiap pukul 07.00 WIB.";
+      } else if (respons.status === 429) {
+        pesan = "Model gratis ini sedang dibatasi penyedianya. Coba lagi sebentar, atau ganti OPENROUTER_MODEL.";
+      } else if (respons.status === 401) {
+        pesan = "API key OpenRouter tidak valid. Periksa OPENROUTER_API_KEY di Vercel.";
+      } else if (respons.status === 404) {
+        pesan = "Model tidak ditemukan atau tidak tersedia. Periksa OPENROUTER_MODEL dan pengaturan Privacy di OpenRouter.";
+      } else {
+        pesan = "Model AI sedang tidak bisa dihubungi. Coba lagi sebentar lagi.";
+      }
+      return res.status(502).json({ error: pesan + (detail ? " (Detail " + respons.status + ": " + detail + ")" : "") });
     }
 
     const jawaban = data?.choices?.[0]?.message?.content?.trim();
