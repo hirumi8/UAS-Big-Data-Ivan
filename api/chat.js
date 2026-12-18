@@ -64,7 +64,10 @@ module.exports = async (req, res) => {
         models: daftarModel,
         messages: [{ role: "system", content: PROMPT_SISTEM }, ...riwayat],
         temperature: 0.7,
-        max_tokens: 600
+        // Model "berpikir" (reasoning) memakai token untuk berpikir sebelum menjawab,
+        // jadi batasnya dibuat longgar dan proses berpikirnya dibuat singkat.
+        max_tokens: 2000,
+        reasoning: { effort: "low", exclude: true }
       })
     });
 
@@ -87,10 +90,14 @@ module.exports = async (req, res) => {
       return res.status(502).json({ error: pesan + (detail ? " (Detail " + respons.status + ": " + detail + ")" : "") });
     }
 
-    const jawaban = data?.choices?.[0]?.message?.content?.trim();
+    const pilihanJawaban = data?.choices?.[0];
+    let isi = pilihanJawaban?.message?.content;
+    if (Array.isArray(isi)) isi = isi.map(bagian => bagian?.text || "").join("");
+    const jawaban = String(isi || "").trim();
     if (!jawaban) {
-      console.error("Jawaban kosong", JSON.stringify(data));
-      return res.status(502).json({ error: "Model AI tidak memberi jawaban. Coba kirim ulang pesanmu." });
+      console.error("Jawaban kosong", JSON.stringify(data).slice(0, 2000));
+      const info = [data?.model, pilihanJawaban?.finish_reason, data?.error?.message].filter(Boolean).join(", ");
+      return res.status(502).json({ error: "Model AI tidak memberi jawaban. Coba kirim ulang pesanmu." + (info ? " (Detail: " + info.slice(0, 200) + ")" : "") });
     }
 
     return res.status(200).json({ reply: jawaban, model: data.model || model });
